@@ -20,6 +20,9 @@ struct LauncherView: View {
                 header
                 statusCard
                 if model.gameFolder != nil {
+                    if model.saveSummary.hasSaves {
+                        saveCard
+                    }
                     languageSection
                     startButton
                 }
@@ -103,6 +106,41 @@ struct LauncherView: View {
                         .foregroundStyle(item.present ? Color.primary : Color.secondary)
                 }
             }
+        }
+    }
+
+    // MARK: - existing saves
+
+    private var saveCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(
+                    "已找到 \(model.saveSummary.count) 个存档",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .foregroundStyle(.green)
+                if let latest = model.saveSummary.latest {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("最近保存：\(latest.displayName)")
+                            .font(.callout)
+                        Spacer(minLength: 8)
+                        if let modified = latest.modified {
+                            Text(modified, format: .dateTime.year().month().day().hour().minute())
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Text("开始游戏后，可在游戏内选择 LOAD（普通存档）或 Q-LOAD（快速存档）继续。即使全新启动的标题画面暂未显示 CONTINUE，已有存档仍可正常读取。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text("用相同 Bundle ID 覆盖安装会保留这些存档；删除应用会同时删除存档，卸载前请先备份。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text("存档")
         }
     }
 

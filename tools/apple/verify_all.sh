@@ -21,6 +21,9 @@ echo "== cleaning build products =="
 rm -rf "$ROOT"/build/dd-* "$ROOT/build/ModuleCache" "$ROOT/build/ipa-"*
 mkdir -p "$ROOT/build" "$CLANG_MODULE_CACHE_PATH"
 
+echo "== launcher save-store unit checks =="
+"$ROOT/tools/apple/test_save_store.sh"
+
 echo "== generating project =="
 "$ROOT/tools/apple/gen_project.sh"
 
@@ -52,8 +55,9 @@ echo "== visionOS package =="
 
 echo "== Mac package =="
 "$ROOT/tools/apple/build_mac.sh"
+"$ROOT/tools/apple/build_dmg.sh"
 
 echo "== artifacts =="
 cd "$ROOT"
-ls -lh build/Eustia-ios.ipa build/Eustia-visionos.ipa build/Eustia-mac.zip
-shasum -a 256 build/Eustia-ios.ipa build/Eustia-visionos.ipa build/Eustia-mac.zip
+ls -lh build/Eustia-ios.ipa build/Eustia-visionos.ipa build/Eustia-mac.zip build/Eustia-mac.dmg
+shasum -a 256 build/Eustia-ios.ipa build/Eustia-visionos.ipa build/Eustia-mac.zip build/Eustia-mac.dmg

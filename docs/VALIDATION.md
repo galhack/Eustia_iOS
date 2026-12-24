@@ -59,7 +59,7 @@ bin/openbgi-hosttest GAME_DIR --chinese --save=/tmp/save --seconds=60 \
 |---|---|---|
 | iPhone 18 Pro Max，iOS 27 | 启动器检测数据 → 引擎 → 标题画面；冷开场中文文本 | 通过（`iphone-sim-title.png`、`iphone-sim-story-device.png`） |
 | iPad Pro 13" (M5)，iOS 27 | 同上，1280×720 画面自适应 | 通过（`ipad-sim-title.png`、`ipad-sim-device.png`） |
-| visionOS 27（未发布） | 原生 visionOS 窗口、标题画面（含版权 WARNING 页） | 仅模拟器自测；本次发布不包含 Vision Pro 安装包 |
+| visionOS 27（v0.1.0 时未发布） | 原生 visionOS 窗口、标题画面（含版权 WARNING 页） | 仅模拟器自测；v1.0.0 正式版另行提供未签名安装包，仍无真机验证 |
 
 模拟器运行时通过 `SIMCTL_CHILD_EUSTIA_GAME_DIR` 指向 `/tmp` 下的完整数据副本；
 应用只读取，不写入游戏目录。
@@ -115,7 +115,7 @@ bin/openbgi-hosttest GAME_DIR --chinese --save=/tmp/save --seconds=60 \
 
 | 设备 | 状态 |
 |---|---|
-| Apple Vision Pro（第一代） | 未调试，本次不发布；源码中的 visionOS 目标未包含在 Release 里。 |
+| Apple Vision Pro（第一代） | 未真机调试；v0.1.0 不包含 visionOS 包。v1.0.0 按发布要求提供未签名 IPA，并明确标注仅模拟器验证。 |
 
 > 真机安装需要玩家自己的 Apple ID 签名，这是 Apple 的限制；本仓库不包含任何证书、
 > 描述文件或账号信息。
@@ -139,3 +139,42 @@ bin/openbgi-hosttest GAME_DIR --chinese --save=/tmp/save --seconds=60 \
 6. **Mac**：Mac Catalyst 构建，未公证；首次打开需右键 › 打开。
 7. **侧载**：免费 Apple ID 签名 7 天有效；更新时用同一 Bundle ID 覆盖安装以保留数据。
 8. **原版日文**：启动器按脚本编码自动区分 GBK / Shift-JIS；原版与汉化版存档不通用。
+
+## 后续开发验证（2026-12-24）
+
+这一节只记录 v0.1.0 之后的启动器改进，不改变上面的发布包哈希与真机记录。
+
+- 在带真实快速存档（`AiyokunoEustia152.sud`）的隔离目录中，无头引擎全新进程的标题
+  仍只显示 START / CONFIGURATION / EXIT；与无存档截图逐字节相同，问题未在本轮修复。
+- 新增 `tools/apple/test_save_store.sh`，独立回归启动器存档扫描（首次启动、空目录、
+  混合文件名、目录伪装、日期排序、字节统计、Int 溢出、追加新存档后刷新）：通过。
+- 重新生成 Xcode 工程后，`xcodebuild` Mac Catalyst **Debug** 构建成功，包含新的
+  启动器存档概览与 `SaveStore`。本轮未重新构建 iPhone / iPad IPA、visionOS 包或
+  Release 压缩包，也未在真机复测；完整状态与后续优先级见 [STATUS.md](STATUS.md)。
+
+## Apple 宿主长程结局验证（2026-12-24）
+
+- 使用真实 Apple 后端与完整汉化数据自动完成 6 条结局路径，到达全部 5 个结局脚本
+  （`aiy10290`、`aiy20250`、`aiy30310` 经两个不同前置分支、`aiy40450`、`aiy50320`），
+  共命中 66 次剧情菜单，日志未发现未实现指令、非法指针、内存不足、崩溃或错误框。
+- Fione 在到达结局后继续 50+ 分钟附加内容后人工保留证据终止；其余五条在观察到结局
+  后宽限 120 秒由运行器终止。**六条均为外部终止，不是自然退出**；未加载的附加/分支
+  场景和真机覆盖边界见 [PLAYTHROUGH.md](PLAYTHROUGH.md)。
+- 同一轮完整 Apple 后端测试 12/12 输出 `ok`，启动器 `SaveStoreTests` 再次通过。
+
+## v1.0.0 正式版打包验证（2026-12-24）
+
+- 版本更新为 `MARKETING_VERSION=1.0.0`、`CURRENT_PROJECT_VERSION=2`，Xcode 27.3。
+  `tools/apple/verify_all.sh` 干净构建通过：Mac Catalyst Debug、iOS Simulator Debug、
+  visionOS Simulator Debug，以及 iOS/visionOS/Mac Release 全部 `BUILD SUCCEEDED`。
+- `Eustia-ios.ipa`（1,015,504 字节）与 `Eustia-visionos.ipa`（4,318,747 字节）均为
+  arm64、未签名、无 `_CodeSignature` / `embedded.mobileprovision`；iPhone 与 iPad
+  共用前者。Mac `Eustia-mac.zip`（1,552,390 字节）内的 `Eustia-mac.app` 与
+  `Eustia-mac.dmg`（2,044,899 字节）内的 `Eustia.app` 为 x86_64 + arm64 通用二进制，
+  ad-hoc 签名验证有效。DMG 已挂载核对含应用与 `Applications` 快捷方式，`hdiutil verify`
+  校验通过。
+- 三套应用读取的 `Info.plist` 均为版本 `1.0.0`（构建 2），平台分别为 `iphoneos`
+  （最低 17.0）、`xros`（最低 1.0）、`macosx`。三个 ZIP 容器测试正常，包内仅应用本体；
+  未发现 `.arc/.exe/.gdb/.hvl/.ttf/.sud/.mpg/.ogg` 等游戏内容或存档文件。
+- SHA-256 与下载说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。本次仍**未**在 iPhone、
+  iPad 或 Vision Pro 真机上复测该构建；Vision Pro 包仅模拟器验证且未签名。

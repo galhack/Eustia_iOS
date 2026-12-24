@@ -26,6 +26,13 @@
  *                        and write a picture of it every second as
  *                        movieN.png in the current directory (--size=WxH
  *                        sets the picture rectangle, default 1280x720)
+ *     --autoplay=1221... unattended story walkthrough: click START after the
+ *                        boot warning, hold Ctrl to fast-forward, and at
+ *                        each story choice click option 1 or 2 following the
+ *                        digit string (one digit per encountered choice)
+ *     --autoplay-dir=DIR screenshots for the autoplayer: choice-NN.png when
+ *                        each selection menu is detected and final.png when
+ *                        the run ends (DIR must already exist)
  *
  * The pictures are written as PNG through ImageIO, with the movie frame
  * drawn over the window image when a movie plays.
@@ -234,6 +241,278 @@ static int MovieTest(const char* spec, double seconds)
 	return 0;
 }
 
+/*
+ * Story-choice detector for --autoplay.  A choice menu draws the same
+ * ornate gold frame in the centre of every story selection overlay.
+ * Whole-region colour counts failed on the Licia route, whose bright CG
+ * sits behind the translucent menu and inflated the count; a save/confirm
+ * dialog or battle effect can also resemble gold.  These 60 fixed points
+ * lie on the actual frame ornaments.  They were measured from captured
+ * menus over five different backgrounds (including the bright Licia one):
+ * all 60 match on real story menus, 0 match on ordinary dialogue, title,
+ * save/confirm dialogs or unrelated menus, and a bright explosion matched
+ * only 10.  Requiring 50/60 keeps menu detection independent of artwork.
+ */
+static const short kChoiceBorder[][2] = {
+	{236, 297}, {250, 298}, {368, 299}, {1049, 299}, {227, 301}, {898, 301},
+	{264, 302}, {974, 302}, {388, 303}, {297, 304}, {293, 305}, {291, 306},
+	{288, 307}, {284, 308}, {343, 309}, {334, 310}, {262, 311}, {1014, 311},
+	{256, 313}, {318, 314}, {922, 315}, {1059, 318}, {1025, 324}, {1028, 330},
+	{1032, 334}, {1047, 338}, {1044, 344}, {1041, 351}, {1046, 354}, {238, 361},
+	{1046, 370}, {1048, 378}, {226, 389}, {225, 397}, {1035, 404}, {1042, 413},
+	{235, 421}, {1039, 428}, {1042, 436}, {1047, 442}, {1051, 447}, {224, 453},
+	{250, 458}, {244, 463}, {1027, 464}, {253, 466}, {251, 469}, {1028, 471},
+	{992, 473}, {944, 474}, {950, 475}, {1046, 476}, {249, 478}, {999, 478},
+	{927, 479}, {290, 480}, {311, 481}, {356, 482}, {972, 483}, {980, 484},
+};
+
+static int ChoiceVisible(int* outHits, int* outTotal)
+{
+	AppleHostFrame_t f;
+	int hits = 0, i, total = (int)(sizeof kChoiceBorder / sizeof kChoiceBorder[0]);
+	if(!AppleHost_LockFrame(0, &f) || f.width < 640 || f.height < 360)
+		return 0;
+	for(i = 0; i < total; i++)
+	{
+		int x = f.width * kChoiceBorder[i][0] / 1280, y = f.height * kChoiceBorder[i][1] / 720;
+		uint32_t p = (uint32_t)f.pixels[(size_t)y * (size_t)(f.pitch / 4) + (size_t)x];
+		int r = (int)((p >> 16) & 0xff), g = (int)((p >> 8) & 0xff), b = (int)(p & 0xff);
+		if(r > 174 && g > 120 && b < 185 && g - b > 25 && r - g < 115)
+			hits++;
+	}
+	AppleHost_UnlockFrame();
+	if(outHits)
+		*outHits = hits;
+	if(outTotal)
+		*outTotal = total;
+	return hits >= 50;
+}
+
+/* The game's own compact "save progress?" / confirm dialog has the same
+ * gold skin but a smaller frame: left/right ornaments around x=365..440
+ * and x=840..920, with top and bottom scrolls.  The four-edge count is
+ * distinct from story choices (which have almost no gold at these spots)
+ * and from bright artwork. */
+static int DialogVisible(int* outTotal)
+{
+	AppleHostFrame_t f;
+	int left = 0, right = 0, top = 0, bottom = 0, x, y;
+	if(!AppleHost_LockFrame(0, &f) || f.width < 640 || f.height < 360)
+		return 0;
+	for(y = f.height * 140 / 720; y < f.height * 400 / 720; y++)
+		for(x = f.width * 350 / 1280; x < f.width * 930 / 1280; x++)
+		{
+			uint32_t p = (uint32_t)f.pixels[(size_t)y * (size_t)(f.pitch / 4) + (size_t)x];
+			int r = (int)((p >> 16) & 0xff), g = (int)((p >> 8) & 0xff), b = (int)(p & 0xff);
+			if(!(r > 190 && g > 140 && b < 165 && g - b > 35 && r - g < 95))
+				continue;
+			if(y >= f.height * 170 / 720 && y < f.height * 370 / 720)
+			{
+				if(x >= f.width * 365 / 1280 && x < f.width * 440 / 1280)
+					left++;
+				if(x >= f.width * 840 / 1280 && x < f.width * 920 / 1280)
+					right++;
+			}
+			if(y >= f.height * 145 / 720 && y < f.height * 195 / 720 && x >= f.width * 430 / 1280 && x < f.width * 860 / 1280)
+				top++;
+			if(y >= f.height * 350 / 720 && x >= f.width * 430 / 1280 && x < f.width * 860 / 1280)
+				bottom++;
+		}
+	AppleHost_UnlockFrame();
+	if(outTotal)
+		*outTotal = left + right + top + bottom;
+	/* Gold battle effects and credits can fill the region; the dialog's thin
+	 * static frame stays inside these upper bounds (a captured real prompt
+	 * measured 324 / 312 / 166 / 261 for left / right / top / bottom). */
+	return left > 150 && left < 900 && right > 150 && right < 900 && top > 100 && top < 500 && bottom > 150 && bottom < 700;
+}
+
+static void AutoClick(int x, int y)
+{
+	AppleHost_PointerMove(x, y);
+	usleep(350000);
+	AppleHost_PointerButton(0, 1, x, y);
+	usleep(70000);
+	AppleHost_PointerButton(0, 0, x, y);
+}
+
+static void AutoShot(const char* dir, const char* name)
+{
+	char path[1200];
+	if(!dir || !*dir)
+		return;
+	snprintf(path, sizeof path, "%s/%s.png", dir, name);
+	WriteShot(path);
+}
+
+/* Unattended walkthrough: boot -> START -> hold Ctrl -> choose each menu.
+ * The choices string is consumed one digit per REAL menu; reaching the stop
+ * with unconsumed digits is fine (a route can end early), while running out
+ * of digits or a menu that does not dismiss pauses for diagnosis and is
+ * reported as an error. */
+static int AutoPlay(const char* choices, const char* dir, double deadline)
+{
+	const char* plan = choices;
+	double start = Now(), titleAt = start + 31.0, nextCtrlAt = 0, nextReport = start + 30, nextNudgeAt = 0;
+	double pendingAt = 0, lastClickAt = 0;
+	int begun = 0, ctrl = 0, inMenu = 0, pending = 0, pendingY = 0, menus = 0, picked = 0, retries = 0, failed = 0;
+	int inDialog = 0, dialogs = 0;
+	double nextDialogClickAt = 0;
+	if(!choices || !*choices)
+	{
+		fprintf(stderr, "hosttest autoplay: --autoplay needs a non-empty choice string (digits 1/2)\n");
+		return 2;
+	}
+	for(; *choices; choices++)
+		if(*choices != '1' && *choices != '2')
+		{
+			fprintf(stderr, "hosttest autoplay: choices may only contain 1 and 2\n");
+			return 2;
+		}
+	while(Now() < deadline && gEnded == -1000)
+	{
+		double now = Now();
+		if(!begun && now >= titleAt)
+		{
+			fprintf(stderr, "hosttest autoplay: %.1fs click START\n", now - start);
+			AutoClick(660, 328);
+			begun = 1;
+			nextCtrlAt = now + 10.0;
+		}
+		if(begun && !ctrl && !inMenu && nextCtrlAt > 0 && now >= nextCtrlAt)
+		{
+			AppleHost_Key(17, 1);
+			ctrl = 1;
+			nextCtrlAt = 0;
+			fprintf(stderr, "hosttest autoplay: %.1fs hold Ctrl, %zu choice(s) planned\n", now - start, strlen(plan));
+		}
+		if(begun && (ctrl || inMenu || inDialog))
+		{
+			int hits = 0, total = 0;
+			int visible = ChoiceVisible(&hits, &total);
+			if(visible && !inMenu)
+			{
+				char pick = picked < (int)strlen(plan) ? plan[picked] : 0;
+				inMenu = 1;
+				retries = 0;
+				if(ctrl)
+				{
+					AppleHost_Key(17, 0);
+					ctrl = 0;
+				}
+				menus++;
+				if(!pick)
+				{
+					fprintf(stderr, "hosttest autoplay: menu %d at %.1fs has no planned choice (need more digits)\n", menus,
+						now - start);
+					failed = 1;
+					break;
+				}
+				{
+					char name[64];
+					snprintf(name, sizeof name, "choice-%02d", menus);
+					AutoShot(dir, name);
+				}
+				pendingY = pick == '1' ? 378 : 432;
+				pending = 1;
+				pendingAt = now + 0.6;
+				picked++;
+				fprintf(stderr, "hosttest autoplay: %.1fs choice %d menu border=(%d/%d) -> option %c\n", now - start, menus,
+					hits, total, pick);
+			}
+			if(inMenu && pending && now >= pendingAt)
+			{
+				fprintf(stderr, "hosttest autoplay: %.1fs click option at 640,%d\n", now - start, pendingY);
+				AutoClick(640, pendingY);
+				lastClickAt = Now();
+				pending = 0;
+			}
+			else if(inMenu && !pending)
+			{
+				if(!visible && now - lastClickAt > 0.7)
+				{
+					inMenu = 0;
+					nextCtrlAt = now + 0.4;
+					fprintf(stderr, "hosttest autoplay: %.1fs selection accepted, resume Ctrl\n", now - start);
+				}
+				else if(visible && now - lastClickAt > 4.0 && retries < 2)
+				{
+					retries++;
+					pending = 1;
+					pendingAt = now + 0.2;
+					fprintf(stderr, "hosttest autoplay: %.1fs menu still visible, retry click\n", now - start);
+				}
+				else if(visible && now - lastClickAt > 12.0)
+				{
+					fprintf(stderr, "hosttest autoplay: menu %d stuck for 12s at %.1fs\n", menus, now - start);
+					failed = 1;
+					break;
+				}
+			}
+			else if(!inMenu)
+			{
+				int gold = 0;
+				int dialog = DialogVisible(&gold);
+				if(dialog && !inDialog)
+				{
+					char name[64];
+					inDialog = 1;
+					dialogs++;
+					if(ctrl)
+					{
+						AppleHost_Key(17, 0);
+						ctrl = 0;
+					}
+					nextCtrlAt = 0;
+					nextDialogClickAt = now + 0.5;
+					snprintf(name, sizeof name, "dialog-%02d", dialogs);
+					AutoShot(dir, name);
+					fprintf(stderr, "hosttest autoplay: %.1fs confirm dialog %d (gold=%d), will choose No\n", now - start, dialogs, gold);
+				}
+				else if(inDialog && dialog && now >= nextDialogClickAt)
+				{
+					fprintf(stderr, "hosttest autoplay: %.1fs click dialog No at 768,332\n", now - start);
+					AutoClick(768, 332);
+					nextDialogClickAt = now + 1.5;
+				}
+				else if(inDialog && !dialog)
+				{
+					inDialog = 0;
+					nextCtrlAt = now + 0.5;
+					fprintf(stderr, "hosttest autoplay: %.1fs dialog dismissed, resume Ctrl\n", now - start);
+				}
+			}
+		}
+		/* Some event animations do not advance on Ctrl alone.  A left tap
+		 * in the message area advances them; real choice menus have already
+		 * been caught above and pause the fast-forward first. */
+		if(begun && ctrl && !inMenu && !inDialog && now >= nextNudgeAt)
+		{
+			AppleHost_PointerMove(640, 560);
+			AppleHost_PointerButton(0, 1, 640, 560);
+			usleep(25000);
+			AppleHost_PointerButton(0, 0, 640, 560);
+			nextNudgeAt = now + 0.08;
+		}
+		if(now >= nextReport)
+		{
+			char name[64];
+			snprintf(name, sizeof name, "progress-%03d", (int)((now - start) / 30.0));
+			AutoShot(dir, name);
+			fprintf(stderr, "hosttest autoplay: %.1fs progress menus=%d choices=%d dialogs=%d ctrl=%d\n", now - start, menus, picked,
+				dialogs, ctrl);
+			nextReport = now + 30.0;
+		}
+		usleep(50000);
+	}
+	if(ctrl)
+		AppleHost_Key(17, 0);
+	AutoShot(dir, "final");
+	fprintf(stderr, "hosttest autoplay: stopped at %.1fs, menus=%d, used %d of %zu digits, engineEnded=%d, failed=%d\n", Now() - start,
+		menus, picked, strlen(plan), gEnded, failed);
+	return failed ? 1 : 0;
+}
+
 int main(int argc, char** argv)
 {
 	AppleHostConfig_t cfg;
@@ -273,6 +552,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	deadline = Now() + (secs ? atof(secs) : 30);
+	if(Opt(argc, argv, "--autoplay"))
+		return AutoPlay(Opt(argc, argv, "--autoplay"), Opt(argc, argv, "--autoplay-dir"), deadline);
 	while(Now() < deadline && gEnded == -1000)
 	{
 		if(script && *script && Now() >= waitUntil)

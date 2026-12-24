@@ -21,6 +21,9 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var importing = false
     @Published var importStatus = ""
+    /// Read-only snapshot of the engine's saves, shown even when the fresh
+    /// title's CONTINUE entry is not available (players load from in-game).
+    @Published private(set) var saveSummary = SaveSummary.empty
 
     let transfer = TransferServer()
 
@@ -69,6 +72,7 @@ final class AppModel: ObservableObject {
     /// Look for the game data and its encoding again (after a copy, a network
     /// transfer, or the player pointing at another folder).
     func refresh() {
+        saveSummary = SaveStore.summary(in: GamePaths.saves)
         let found = GamePaths.findGameFolder()
         gameFolder = found
         if let folder = found {
